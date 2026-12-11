@@ -53,6 +53,14 @@ input[type=text]{font-family:var(--mono);font-size:20px;width:100%;padding:12px;
 pre{margin:0;padding:12px;background:var(--field);border:1px solid var(--line);border-radius:8px;font-family:var(--mono);font-size:15px;white-space:pre-wrap;word-break:break-all;min-height:3em;user-select:all}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:999px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s;z-index:30}
 .toast.show{opacity:1}
+.seg{display:flex;gap:0}
+.seg button{flex:1;border-radius:0;min-height:48px}
+.seg button:first-child{border-radius:8px 0 0 8px}
+.seg button:last-child{border-radius:0 8px 8px 0;border-left:none}
+.seg button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+.batch{border:1px dashed var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.batch label{font-size:14px;color:var(--muted)}
+.batch input[type=number]{font-family:var(--mono);font-size:20px;width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
 [hidden]{display:none!important}
 
 /* 掃描畫面 */
@@ -127,7 +135,7 @@ var KIND={
 };
 var STORE="wo-scan-v1", ZKEY="wo-scan-zoom";
 var state={work:"",groups:[],cur:null,step:"work",done:false};
-var pending=null;
+var pending=null, batchDir="asc";
 
 try{var s=JSON.parse(localStorage.getItem(STORE)||"null");if(s&&s.groups){state=s;}}catch(e){}
 function save(){try{localStorage.setItem(STORE,JSON.stringify(state));}catch(e){}}
@@ -200,6 +208,13 @@ function renderStep(){
     if(pk==="work")h+='<div class="row"><button class="primary" data-act="ok-cam">正確，掃滑台</button></div>';
     if(pk==="slide")h+='<div class="row"><button class="primary" data-act="ok-cam">正確，掃馬達</button></div>';
     if(pk==="motor")h+='<div class="row"><button class="primary" data-act="ok-cam">正確，下一組</button><button class="primary" data-act="ok-finish">正確，結束並複製</button></div>';
+    if(pk==="motor"&&state.groups.length===0){
+      h+='<div class="batch"><div class="sub">後面幾台是連號？可直接產生（滑台流水號、馬達末兩碼同步加減）</div>'+
+        '<div class="seg" role="group" aria-label="排序"><button data-act="dir-asc" class="'+(batchDir==="asc"?"on":"")+'">升冪</button><button data-act="dir-desc" class="'+(batchDir==="desc"?"on":"")+'">降冪</button></div>'+
+        '<label for="bcount">數量（本工單總台數，含這一台）</label><input type="number" id="bcount" min="2" max="60" inputmode="numeric" placeholder="例如 4">'+
+        '<div class="note warn" id="bnote" hidden></div>'+
+        '<button class="primary" data-act="ok-batch">正確，產生連號並列出</button></div>';
+    }
     h+='<div class="row"><button data-act="retake">重掃</button><button data-act="cancel">取消</button></div>';
     el.innerHTML=h;return;
   }
@@ -353,6 +368,37 @@ $("btnUse").addEventListener("click",function(){
 $("btnScanCancel").addEventListener("click",function(){stopCam();renderStep();});
 document.addEventListener("visibilitychange",function(){if(document.hidden&&!$("scan").hidden){stopCam();renderStep();}});
 
+/* ---------- 連號產生 ---------- */
+function stepSlide(s,d){
+  var m=s.match(/^(00000\d{7})-(\d+)$/);if(!m)return null;
+  var n=parseInt(m[2],10)+d;if(n<1)return null;
+  return m[1]+"-"+n;
+}
+function stepMotor(s,d){
+  var m=s.match(/^(.*?)(\d+)$/);if(!m)return null;
+  var w=m[2].length,n=parseInt(m[2],10)+d;
+  if(n<0||String(n).length>w)return null;
+  var t=String(n);while(t.length<w)t="0"+t;
+  return m[1]+t;
+}
+function batchNote(t){var el=$("bnote");if(el){el.hidden=false;el.textContent=t;}}
+function acceptBatch(){
+  var inp=$("pval"),motor=norm(inp?inp.value:""),slide=state.cur||"";
+  var cnt=parseInt(($("bcount")||{}).value,10);
+  if(!motor){batchNote("請先確認馬達號碼。");return;}
+  if(!cnt||cnt<2||cnt>60){batchNote("請輸入總台數（2～60）。");return;}
+  if(!/-\d+$/.test(slide)){batchNote("滑台序號沒有流水號（-1 這種），無法產生連號，請逐台掃描。");return;}
+  var sign=batchDir==="asc"?1:-1,list=[{slide:slide,motor:motor}];
+  for(var i=1;i<cnt;i++){
+    var s=stepSlide(slide,sign*i),mo=stepMotor(motor,sign*i);
+    if(!s||!mo){batchNote("第 "+(i+1)+" 台的序號超出範圍（例如降冪減到 0 以下），請減少數量或改方向。");return;}
+    list.push({slide:s,motor:mo});
+  }
+  state.groups=state.groups.concat(list);state.cur=null;state.step="slide";
+  pending=null;save();render();
+  toast("已產生 "+cnt+" 台，請核對清單");
+}
+
 /* ---------- 確認、複製 ---------- */
 function accept(next){
   var inp=$("pval"),v=norm(inp?inp.value:"");
@@ -397,6 +443,12 @@ $("stepCard").addEventListener("click",function(ev){
   else if(a==="cancel"){pending=null;renderStep();}
   else if(a==="ok-cam")accept("cam");
   else if(a==="ok-finish")accept("finish");
+  else if(a==="ok-batch")acceptBatch();
+  else if(a==="dir-asc"||a==="dir-desc"){
+    batchDir=a==="dir-asc"?"asc":"desc";
+    var bc=$("bcount"),keep=bc?bc.value:"",pv=$("pval");if(pv)pending.value=pv.value;
+    renderStep();if($("bcount"))$("bcount").value=keep;
+  }
   else if(a==="finish")finish();
   else if(a==="new")reset();
   else if(a==="resume"){state.done=false;save();render();}
