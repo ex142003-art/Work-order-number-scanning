@@ -130,8 +130,8 @@ var KIND={
     guide:"把「組裝單號」的號碼放進框內"},
   slide:{label:"滑台號碼",re:/^00000\d{7}(-\d+)?$/,hint:"00000 開頭共 12 位數字，可能有 -流水號",need:2,chan:"red",wl:"0123456789-",
     guide:"把 C/N 那一行放進框內"},
-  motor:{label:"馬達號碼",re:/^[A-Z0-9]{10}$/,hint:"10 個英數字（日期左邊那串）",need:2,chan:"red",wl:AZ+"0123456789/ ",
-    guide:"把序號和右邊的日期（yyyy/mm）一起放進框內"}
+  motor:{label:"馬達號碼",re:/^[A-Z0-9]{10}$/,hint:"10 個英數字（年份左邊那串）",need:2,chan:"red",wl:AZ+"0123456789/ ",
+    guide:"把序號和右邊的年份一起放進框內"}
 };
 var STORE="wo-scan-v1", ZKEY="wo-scan-zoom";
 var state={work:"",groups:[],cur:null,step:"work",done:false};
@@ -161,8 +161,13 @@ function parse(kind,text){
     return "";
   }
   for(i=0;i<lines.length;i++){
-    m=lines[i].match(/^(.*?)20\d{2}\s?\/\s?(0[1-9]|1[0-2])/);
-    if(m){l=m[1].replace(/[^A-Z0-9]/g,"");if(l.length>=10)return l.slice(-10);}
+    var c=lines[i].replace(/\s+/g,""),re=/20\d{2}/g,y;
+    while((y=re.exec(c))){
+      re.lastIndex=y.index+1;
+      if(y.index<10||/\d/.test(c.charAt(y.index+4)))continue;
+      l=c.slice(0,y.index).replace(/[^A-Z0-9]/g,"");
+      if(l.length>=10)return l.slice(-10);
+    }
   }
   return "";
 }
